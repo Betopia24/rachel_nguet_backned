@@ -24,9 +24,8 @@ temp_interactive_push.bat
 
 .gitignore
 
-.env
 
-.env
 
 logs/
+
 uploads/
