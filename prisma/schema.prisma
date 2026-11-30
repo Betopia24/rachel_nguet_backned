@@ -31,6 +31,7 @@ model User {
   designs               Design[]
   subscriptions         Subscription[]
   notifications         Notification[]
+  reports               Report[]
   createdAt             DateTime          @default(now())
   updatedAt             DateTime          @updatedAt
 }
@@ -175,4 +176,54 @@ enum NotificationType {
   SUBSCRIPTION_FAILED
   DESIGN_CREATED
   ADMIN_ALERT
+}
+
+// Content reports: users flag offensive / unsafe AI-generated images, videos and music
+// (required by Google Play's AI-generated content policy).
+model Report {
+  id           String       @id @default(auto()) @map("_id") @db.ObjectId
+  reporterId   String       @db.ObjectId
+  reporter     User         @relation(fields: [reporterId], references: [id], onDelete: Cascade)
+
+  // Content reference. designId is empty when the content was never saved to My Designs.
+  designId     String?      @db.ObjectId
+  generationId String?
+  mediaType    MediaType
+  // Snapshot kept so the evidence survives even if the design is deleted afterwards.
+  contentUrl   String
+  thumbnailUrl String?
+  prompt       String?
+
+  reason       ReportReason
+  details      String?
+
+  status       ReportStatus @default(PENDING)
+  adminNote    String?
+  reviewedById String?      @db.ObjectId
+  reviewedAt   DateTime?
+
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  @@index([status, createdAt])
+  @@index([reporterId, createdAt])
+  @@index([designId])
+}
+
+enum ReportReason {
+  SEXUAL_CONTENT
+  VIOLENCE
+  HATE_OR_HARASSMENT
+  ILLEGAL_ACTIVITY
+  COPYRIGHT
+  MISINFORMATION
+  SPAM
+  OTHER
+}
+
+enum ReportStatus {
+  PENDING
+  REVIEWED
+  ACTION_TAKEN
+  DISMISSED
 }

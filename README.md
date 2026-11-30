@@ -208,6 +208,17 @@ Logs are also written to `logs/out.log` and `logs/error.log`.
 | `GET` | `/api/v1/subscription/my-subscription` | Get current active user subscription |
 | `GET` | `/api/v1/subscription/plans` | Get available subscription tiers and feature list |
 
+### Content Reports (`/api/v1/report`)
+Lets users flag offensive AI-generated images, videos and music (Google Play AI-content policy).
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/v1/report/reasons` | List of report reasons for the app's report dialog (public) |
+| `POST` | `/api/v1/report` | Report content by `designId` (or `mediaUrl` + `mediaType` if never saved) |
+| `GET` | `/api/v1/report/my` | Reports submitted by the current user |
+| `GET` | `/api/v1/report` | Admin: List reports (`?status=PENDING&reason=&mediaType=&page=&limit=`) |
+| `GET` | `/api/v1/report/:id` | Admin: Report details with reporter info |
+| `PATCH` | `/api/v1/report/:id` | Admin: Set status (`REVIEWED`, `ACTION_TAKEN`, `DISMISSED`), add note, optionally `removeContent: true` |
+
 ---
 
 ## 📮 Postman Collections
