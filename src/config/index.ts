@@ -44,6 +44,21 @@ interface Config {
     webhook_auth_header: string;
     api_key: string;
   };
+  moderation: {
+    openai_api_key: string;
+    model: string;
+    /** OpenAI "sexual" score at/above which content is blocked (0-1, lower = stricter). */
+    sexual_threshold: number;
+    /** OpenAI "sexual/minors" score at/above which content is blocked. */
+    minors_threshold: number;
+    /** Also block suggestive words (lingerie, bikini, sexy...). */
+    block_suggestive: boolean;
+    /** Also block graphic violence, self-harm instructions, threats. */
+    block_other_harm: boolean;
+    /** If the moderation provider fails: true = block, false = allow. */
+    fail_closed: boolean;
+    timeout_ms: number;
+  };
 }
 
 
@@ -90,6 +105,16 @@ const config: Config = {
   revenuecat: {
     webhook_auth_header: process.env.REVENUECAT_WEBHOOK_AUTH_HEADER || "",
     api_key: process.env.REVENUECAT_API_KEY || "",
+  },
+  moderation: {
+    openai_api_key: process.env.OPENAI_API_KEY || "",
+    model: process.env.MODERATION_MODEL || "omni-moderation-latest",
+    sexual_threshold: Number(process.env.MODERATION_SEXUAL_THRESHOLD) || 0.3,
+    minors_threshold: Number(process.env.MODERATION_MINORS_THRESHOLD) || 0.01,
+    block_suggestive: process.env.MODERATION_BLOCK_SUGGESTIVE !== "false",
+    block_other_harm: process.env.MODERATION_BLOCK_OTHER_HARM !== "false",
+    fail_closed: process.env.MODERATION_FAIL_CLOSED !== "false",
+    timeout_ms: Number(process.env.MODERATION_TIMEOUT_MS) || 20000,
   },
 };
 

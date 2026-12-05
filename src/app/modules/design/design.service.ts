@@ -5,6 +5,7 @@ import { deleteFromS3, uploadToS3 } from "../../utils/s3";
 import { IDesignFilterOptions, IUploadDesignPayload } from "./design.interface";
 import { NotificationService } from "../notification/notification.service";
 import { serializeDesign } from "./design.serializer";
+import { ModerationService } from "../moderation/moderation.service";
 
 /**
  * 1. Upload Diamond Design to AWS S3 & Save to Database
@@ -22,6 +23,12 @@ const uploadDesign = async (
   const rawFileName = file.originalname || "Diamond Design";
   const cleanFileName = rawFileName.substring(0, rawFileName.lastIndexOf(".")) || rawFileName;
   const title = payload.title?.trim() || cleanFileName;
+
+  // 18+ safety: user-uploaded images and their text are checked before storing.
+  await ModerationService.assertSafeText(userId, "design-upload", title, payload.prompt);
+  if (file.mimetype.startsWith("image/")) {
+    await ModerationService.assertSafeImageBuffer(userId, "design-upload", file.buffer, file.mimetype);
+  }
 
   // Upload to AWS S3
   const uploadResult = await uploadToS3(file, "designs");
@@ -245,6 +252,10 @@ const updateDesign = async (
 
   if (design.userId !== userId) {
     throw new AppError("You do not have permission to update this design.", 403);
+  }
+
+  if (payload.title) {
+    await ModerationService.assertSafeText(userId, "design-rename", payload.title);
   }
 
   const updated = await prisma.design.update({

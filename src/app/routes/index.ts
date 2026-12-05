@@ -6,6 +6,7 @@ import { aiRoutes } from "../modules/ai/ai.routes";
 import { subscriptionRoutes } from "../modules/subscription/subscription.routes";
 import { notificationRoutes } from "../modules/notification/notification.routes";
 import { reportRoutes } from "../modules/report/report.routes";
+import { moderationRoutes } from "../modules/moderation/moderation.routes";
 
 export const router = Router();
 
@@ -37,6 +38,10 @@ const moduleRoutes: Array<{ path: string; route: Router }> = [
   {
     path: "/report",
     route: reportRoutes,
+  },
+  {
+    path: "/moderation",
+    route: moderationRoutes,
   },
 ];
 
