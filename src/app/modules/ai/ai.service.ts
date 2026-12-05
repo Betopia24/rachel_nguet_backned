@@ -15,6 +15,11 @@ import {
 } from "./ai.interface";
 import { NotificationService } from "../notification/notification.service";
 import { serializeDesign } from "../design/design.serializer";
+import { deleteFromS3 } from "../../utils/s3";
+import {
+  ModerationService,
+  UNSAFE_OUTPUT_ERROR_CODE,
+} from "../moderation/moderation.service";
 
 /** Stable error code the app can switch on, derived from the upstream HTTP status. */
 const aiErrorCodeForStatus = (status: number): string => {
@@ -168,6 +173,46 @@ const notifyDesignCreation = (
 
 
 /**
+ * Runs the image safety check on every generated image (in parallel).
+ * Unsafe images are deleted from S3 and added to `failed` with code CONTENT_BLOCKED.
+ */
+const filterUnsafeImages = async (
+  userId: string,
+  images: IGenerateImageResponse["images"],
+  failed: NonNullable<IGenerateImageResponse["failed"]>
+): Promise<IGenerateImageResponse["images"]> => {
+  if (images.length === 0) return images;
+
+  const checks = await Promise.all(
+    images.map(async (img) => {
+      // The ~720px thumbnail is enough for the check and much faster to send.
+      const result = await ModerationService.checkImageUrl(img.thumbnail_url || img.url);
+      return { img, result };
+    })
+  );
+
+  const safe: IGenerateImageResponse["images"] = [];
+  for (const [idx, { img, result }] of checks.entries()) {
+    if (result.allowed) {
+      safe.push(img);
+      continue;
+    }
+    console.warn(
+      `🚫 [Moderation]: removed generated image for user ${userId} ` +
+        `(${result.categories.join(", ") || "unverifiable"}): ${img.key}`
+    );
+    await Promise.all([deleteFromS3(img.key), img.thumbnail_key ? deleteFromS3(img.thumbnail_key) : null]);
+    failed.push({
+      index: img.index ?? idx + 1,
+      status_code: 422,
+      code: "CONTENT_BLOCKED",
+      message: "This image did not pass the safety check and was removed.",
+    });
+  }
+  return safe;
+};
+
+/**
  * 1. Check AI Service Health and Provider Readiness
  */
 const getHealthStatus = async () => {
@@ -186,6 +231,9 @@ const generateImage = async (
 ): Promise<IGenerateImageResponse> => {
   const { prompt, aspect_ratio = "1:1", number_of_images = 1, saveToDesigns, title } = payload;
 
+  // 18+ safety: block the prompt before spending any AI credits.
+  await ModerationService.assertSafeText(userId, "generate-image", prompt, title);
+
   // One id for the whole request: every saved design of this batch shares it.
   const generationId = randomUUID();
 
@@ -200,8 +248,20 @@ const generateImage = async (
     },
   });
 
-  const images = result.images ?? [];
   const failed = result.failed ?? [];
+
+  // 18+ safety, second layer: check every generated image. Unsafe images are deleted from
+  // S3 and never returned to the app (a "safe" prompt can still produce an unsafe image).
+  const images = await filterUnsafeImages(userId, result.images ?? [], failed);
+  result.images = images;
+
+  if (images.length === 0) {
+    throw new AppError(
+      "The generated image did not pass our safety check and was removed. Adult (18+), sexual or nude images are not allowed. Please try a different prompt.",
+      422,
+      UNSAFE_OUTPUT_ERROR_CODE
+    );
+  }
 
   result.generationId = generationId;
   result.requested = number_of_images;
@@ -263,6 +323,8 @@ const textToVideo = async (
 ): Promise<IGenerateVideoResponse> => {
   const { prompt, duration_seconds = 5, aspect_ratio = "16:9", saveToDesigns, title } = payload;
 
+  await ModerationService.assertSafeText(userId, "text-to-video", prompt, title);
+
   const result = await callAIService<IGenerateVideoResponse>("/api/v1/videos/text-to-video", {
     method: "POST",
     body: {
@@ -309,6 +371,10 @@ const imageToVideo = async (
     throw new AppError("Please provide an image file to animate.", 400);
   }
 
+  // 18+ safety: check both the prompt and the uploaded image before animating it.
+  await ModerationService.assertSafeText(userId, "image-to-video", payload.prompt, payload.title);
+  await ModerationService.assertSafeImageBuffer(userId, "image-to-video", file.buffer, file.mimetype);
+
   const formData = new FormData();
   const imageBlob = new Blob([file.buffer], { type: file.mimetype });
   formData.append("image", imageBlob, file.originalname || "image.png");
@@ -354,6 +420,16 @@ const textToMusic = async (
   userId: string,
   payload: ITextToMusicPayload
 ): Promise<any> => {
+  const style = Array.isArray(payload.style) ? payload.style.join(", ") : payload.style;
+  await ModerationService.assertSafeText(
+    userId,
+    "text-to-music",
+    payload.prompt,
+    payload.lyrics,
+    payload.song_name,
+    style
+  );
+
   const result = await callAIService<any>("/api/v1/music/text-to-music", {
     method: "POST",
     body: {
@@ -403,6 +479,8 @@ const enhanceAudio = async (
     throw new AppError("Please provide an audio file to clean and enhance.", 400);
   }
 
+  await ModerationService.assertSafeText(userId, "enhance-audio", payload.prompt, payload.title);
+
   const formData = new FormData();
   const audioBlob = new Blob([file.buffer], { type: file.mimetype });
   formData.append("audio", audioBlob, file.originalname || "recording.mp3");
@@ -443,6 +521,11 @@ const enhanceAudio = async (
  * (Matching Screen 4 & Screen 5 in the app UI: "Save Music" -> "Music Saved! Your Music has been saved to My Designs.")
  */
 const saveCreation = async (userId: string, payload: ISaveCreationPayload) => {
+  await ModerationService.assertSafeText(userId, "save-creation", payload.title, payload.prompt);
+  if (payload.mediaType === "IMAGE") {
+    await ModerationService.assertSafeImageUrl(userId, "save-creation", payload.mediaUrl);
+  }
+
   const newDesign = await prisma.design.create({
     data: {
       userId,
